@@ -70,7 +70,7 @@ On the 541-promoter subset, recall is 68.9% at the training alignment, 68.0% / 5
 
 ### Cross-domain (archaea)
 
-Near-chance performance on archaeal sequences is consistent with archaea using a TBP/TFB-BRE system rather than −10/−35 boxes. It is **not, on its own, evidence of domain specificity**: the alignment of the archaeal windows to their TSS was not verified, and GC content (the top-ranked feature) may differ between the training and archaeal genomes.
+Near-chance performance on archaeal sequences (accuracy 53.5%, AUC 0.556, recall 55.7%) is consistent with archaea using a TBP/TFB-BRE system rather than −10/−35 boxes. It is **not, on its own, evidence of domain specificity**: the alignment of the archaeal windows to their TSS was not verified, and GC content (the top-ranked feature) may differ between the training and archaeal genomes. The archaeal negatives are the shuffled sequences distributed with the dataset (equal GC to the promoters). Scanning all 20 possible 81 bp window start positions within the 100 bp sequences gives AUC between 0.47 and 0.60, so no small shift rescues performance (`analysis/run_archaea.py`; the scan is a diagnostic, not a performance estimate).
 
 ## Limitations
 
@@ -84,7 +84,7 @@ Near-chance performance on archaeal sequences is consistent with archaea using a
 
 - **Data_1**: the *E. coli* / *B. subtilis* part of the public dataset of Liu et al. (2023). Windows are 81 bp, −60 to +20 around the TSS (verified for *E. coli* by mapping to K-12 MG1655, U00096.3). 158 exact duplicate sequences (2.0%) are retained.
 - **RegulonDB v14.5** (`PromoterSet.tsv`): used only for external evaluation. See the RegulonDB terms of use before redistributing it.
-- **Archaea**: dataset of Sganzerla Martinez et al. (2022), used only for cross-domain testing.
+- **Archaea**: dataset of Sganzerla Martinez et al. (2022) (3,753 promoters and 3,741 shuffled controls, 100 bp), used only for cross-domain testing. It is downloaded at run time from a pinned commit and is not redistributed here (the dataset repository has no licence file).
 
 ## Files
 
@@ -95,8 +95,9 @@ Near-chance performance on archaeal sequences is consistent with archaea using a
 | `feature_names.pkl` | The 171 feature names, in model order |
 | `top_idx.pkl` | The 30 SHAP-selected features used by Stage 2 |
 | `viz_data.pkl` | Precomputed data for the app's cross-domain plots |
-| `HybProm.ipynb` | Full analysis notebook |
-| `run_ablation*.py` | Analysis scripts (see below) |
+| `HybProm.ipynb` | Early exploratory notebook (development history). The paper's results come from the scripts in `analysis/`, not from this notebook |
+| `run_ablation*.py` | Early evaluation scripts (`run_ablation2.py` and `run_ablation3.py` need `run_ablation.py` alongside) |
+| `analysis/` | Feature extractor, ablation, nested-CV, RegulonDB and archaea scripts (see below) |
 | `Data_1/` | *E. coli* and *B. subtilis* training data |
 | `requirements.txt` | Python dependencies |
 
@@ -111,15 +112,28 @@ The `.pkl` models must be loaded with the same `xgboost` and `scikit-learn` vers
 
 ## Reproducing the paper
 
-<!-- TODO before publishing: replace each row with what the script really produces. -->
+Results in the paper were produced with the versions pinned in `requirements.txt`. Retraining under other xgboost/scikit-learn versions can shift Stage 2 results by a few tenths of a point (for example, xgboost 3.4.1 gives a two-stage CV gain of +0.3 points, p = 0.09, rather than +0.6, p = 0.001).
+
+Run everything from the repository root.
 
 | Paper item | Script / notebook |
 |---|---|
-| Feature-set comparison (Table III) | TODO |
-| Stage 1 vs two-stage (Table IV) | TODO |
-| Neighbour leakage and genomic-block splits | TODO |
-| RegulonDB overlap, external subset and window shifts | TODO |
-| Archaeal cross-domain test | `HybProm.ipynb` |
+| Feature-set comparison, random split (Table III, "Random" column) | `analysis/hybprom_ablation.py` |
+| Stage 1 vs two-stage, single random split (Table IV) | `run_ablation2.py`, `analysis/hybprom_ablation.py` |
+| Stage 1 vs two-stage, nested 5-fold CV, random folds (Table IV) | `run_ablation3.py`, `analysis/hybprom_ablation.py` |
+| Genomic-block splits (Tables III and IV, block columns) | Not included in this repository |
+| Neighbour leakage on the genome (0 / 80 / 1000 bp) | Not included in this repository |
+| RegulonDB overlap, 541-promoter subset and window shifts | Not included (`analysis/run_regulondb.py` runs the saved models on the full RegulonDB set only) |
+| Archaeal cross-domain test and window-offset scan | `analysis/run_archaea.py` |
+
+```bash
+python analysis/make_training_table.py          # writes hybprom_train.csv from Data_1
+python analysis/hybprom_ablation.py --table hybprom_train.csv --seq-col sequence --label-col label --seed 42 --redundancy
+python analysis/run_regulondb.py --seqs PromoterSet.tsv
+python analysis/run_archaea.py                  # downloads the archaeal dataset; offset 0 gives acc 0.535, AUC 0.556
+```
+
+`hybprom_ablation.py` should print `SANITY: Hybrid full test acc = 0.814, AUC = 0.895`. Its similarity check uses shared 12-mers, which is not the same as the genome-coordinate leakage measure in the paper.
 
 ## References
 
