@@ -16,3 +16,8 @@ FINAL_PROJECT/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Generated tables and analysis outputs
+ablation_out/
+hybprom_train.csv
+regulondb_results.json
