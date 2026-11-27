@@ -19,6 +19,14 @@ DDS_TABLE = {
     'CA': 0.8, 'CT': 0.7, 'CG': 1.1, 'CC': 1.0
 }
 
+# CDBProm duplex-stability table used for the 80 positional DDS features
+STABILITY = {
+    'AA': -1.0,  'AT': -0.88, 'TA': -0.58, 'AG': -1.3,
+    'GA': -1.3,  'TT': -1.0,  'AC': -1.45, 'CA': -1.45,
+    'TG': -1.44, 'GT': -1.44, 'TC': -1.28, 'CT': -1.28,
+    'CC': -1.84, 'CG': -2.24, 'GC': -2.27, 'GG': -1.84
+}
+
 def gc_content(seq):
     valid = [b for b in seq if b in "ACGT"]
     return (seq.count("G") + seq.count("C")) / len(valid) if valid else 0.0
@@ -46,8 +54,6 @@ def dds_summary(seq):
         'dds_min': np.min(vals),   'dds_max': np.max(vals),
         'dds_range': np.max(vals) - np.min(vals)
     }
-    for i, v in enumerate(vals[:10]):
-        feats[f'dds_pos{i}'] = v
     return feats
 
 def extract_features(seq):
@@ -56,12 +62,6 @@ def extract_features(seq):
     while len(seq) < 81:
         seq += seq[-1]
     
-    stability_values = {
-        'AA': -1.0,  'AT': -0.88, 'TA': -0.58, 'AG': -1.3,
-        'GA': -1.3,  'TT': -1.0,  'AC': -1.45, 'CA': -1.45,
-        'TG': -1.44, 'GT': -1.44, 'TC': -1.28, 'CT': -1.28,
-        'CC': -1.84, 'CG': -2.24, 'GC': -2.27, 'GG': -1.84
-    }
     
     feats = {}
     feats['gc_content']    = gc_content(seq)
@@ -74,7 +74,7 @@ def extract_features(seq):
     feats.update(kmer_freq(seq, 3))
     feats.update(dds_summary(seq))
     # 80 positional DDS values (matching training)
-    dds_vals = [stability_values.get(seq[i:i+2], -1.3) for i in range(80)]
+    dds_vals = [STABILITY.get(seq[i:i+2], -1.3) for i in range(80)]
     for i, v in enumerate(dds_vals):
         feats[f'dds_pos{i}'] = v
     return feats
@@ -115,7 +115,7 @@ def predict(seq):
 # ── UI ────────────────────────────────────────────────────────
 st.title("🧬 HybProm — Bacterial Promoter Predictor")
 st.markdown("""
-Enter an **81 bp upstream sequence** (−80 to +1 relative to TSS). 
+Enter an **81 bp window aligned to the TSS** (−60 to +20, with the TSS as the 61st base). 
 HybProm uses hybrid features — DNA duplex stability, k‑mer frequencies,  
 and −10/−35 motif scores — with a two‑stage XGBoost classifier.
 """)
@@ -123,8 +123,8 @@ and −10/−35 motif scores — with a two‑stage XGBoost classifier.
 # Sidebar examples
 st.sidebar.header("Example sequences")
 examples = {
-    "Promoter (E. coli, 99.97% confidence)": "TAACATTACTGTAAGGATATTGAAATAAAAAATAGCTGGTTGATCGTGTATAATCTTCCTAGATGTTAACAAACAGGGGGA",
-    "Non-promoter (E. coli, 0.04% confidence)": "AAGAGAAGCCGACAATCATAGCTACGCCGATCATCGCCGCAAAACCACCAGCAAACGGCGCTTCGCCGATTGTCCAGTTGC",
+    "Promoter (E. coli, training-set example)": "TAACATTACTGTAAGGATATTGAAATAAAAAATAGCTGGTTGATCGTGTATAATCTTCCTAGATGTTAACAAACAGGGGGA",
+    "Non-promoter (E. coli, training-set example)": "AAGAGAAGCCGACAATCATAGCTACGCCGATCATCGCCGCAAAACCACCAGCAAACGGCGCTTCGCCGATTGTCCAGTTGC",
 }
 for label, eseq in examples.items():
     if st.sidebar.button(label):
@@ -135,17 +135,18 @@ st.sidebar.markdown("**Model info**")
 st.sidebar.markdown("- Stage 1: XGBoost (200 est., depth 7)")
 st.sidebar.markdown("- Stage 2: XGBoost (100 est., depth 5)")
 st.sidebar.markdown("- Features: 171 (DDS-81 + k-mers + motifs)")
-st.sidebar.markdown("- Accuracy: 81.4% | AUC: 0.895")
+st.sidebar.markdown("- Mean 81.1% under genomic-block splits")
+st.sidebar.markdown("- Accuracy: 81.4% (random split) | AUC: 0.895")
 
 # Input
 default_seq = st.session_state.get("seq_input", "")
-seq_input = st.text_area("DNA sequence (81 bp, A/T/G/C only)",
+seq_input = st.text_area("DNA sequence (exactly 81 bp, −60 to +20 around the TSS, A/T/G/C only)",
                           value=default_seq, height=80,
                           placeholder="Paste your 81 bp sequence here...")
 
 col1, col2 = st.columns([1, 4])
 with col1:
-    predict_btn = st.button("🔬 Predict", type="primary", use_container_width=True)
+    predict_btn = st.button("🔬 Predict", type="primary", width="stretch")
 
 if predict_btn:
     seq = seq_input.strip().upper().replace(" ", "").replace("\n", "")
@@ -155,19 +156,11 @@ if predict_btn:
     elif set(seq) - set("ACGT"):
         bad = set(seq) - set("ACGT")
         st.error(f"Invalid characters found: {bad}. Only A, T, G, C allowed.")
-    elif len(seq) < 60:
-        st.error(f"Sequence too short ({len(seq)} bp). Minimum 60 bp required.")
+    elif len(seq) != 81:
+        st.error(f"Expected exactly 81 bp aligned as in training (-60 to +20, TSS = 61st base); got {len(seq)} bp.")
     elif not models_loaded:
         st.error("Model files not found. Make sure stage1_xgb.pkl, stage2_xgb.pkl, and feature_names.pkl are in the same directory.")
     else:
-        # Auto-trim or pad to exactly 81bp
-        if len(seq) > 81:
-            seq = seq[:81]
-            st.info(f"Sequence trimmed to 81 bp.")
-        elif len(seq) < 81:
-            seq = seq + seq[-1] * (81 - len(seq))
-            st.info(f"Sequence padded to 81 bp.")
-
         with st.spinner("Analyzing sequence..."):
             prob, stage, shap_vals, X, feats = predict(seq)
 
@@ -214,7 +207,7 @@ if predict_btn:
                          if f in feature_names else 0 for f in feats.keys()]
             }).sort_values('SHAP', key=abs, ascending=False)
             st.dataframe(feat_df.style.format({'Value': '{:.4f}', 'SHAP': '{:.4f}'}),
-                        use_container_width=True)
+                        width="stretch")
 
         with tab3:
             st.subheader("Sequence Analysis")
@@ -226,17 +219,20 @@ if predict_btn:
 
             st.markdown("**Sequence with position markers:**")
             positions = "".join([str(i % 10) for i in range(81)])
-            st.code(f"Pos: {positions}\nSeq: {seq}\n      {'':.<10}−35 region{'':.>10}{'':.<10}−10 region{'':.>10}+1")
+            st.code(f"Pos: {positions}\nSeq: {seq}")
+            st.caption("Window is -60 to +20; the TSS is the 61st base (index 60).")
 
             # DDS profile plot
-            dds_vals = [DDS_TABLE.get(seq[i:i+2], 0.5) for i in range(59)]
+            dds_vals = [STABILITY.get(seq[i:i+2], -1.3) for i in range(80)]
+            xs = list(range(-60, 20))   # step i->i+1 plotted at i-60
             fig2, ax2 = plt.subplots(figsize=(12, 3))
-            ax2.plot(range(-59, 0), dds_vals, color='#2c7bb6', linewidth=1.5)
-            ax2.fill_between(range(-59, 0), dds_vals, alpha=0.3, color='#2c7bb6')
+            ax2.plot(xs, dds_vals, color='#2c7bb6', linewidth=1.5)
+            ax2.fill_between(xs, dds_vals, alpha=0.3, color='#2c7bb6')
             ax2.axvspan(-35, -30, alpha=0.2, color='orange', label='−35 box region')
             ax2.axvspan(-12, -7, alpha=0.2, color='green', label='−10 box region')
+            ax2.axvline(0, color='black', linestyle='--', linewidth=1, label='TSS')
             ax2.set_xlabel("Position relative to TSS")
-            ax2.set_ylabel("DNA Duplex Stability")
+            ax2.set_ylabel("Stability value (model positional DDS)")
             ax2.set_title("DDS Profile")
             ax2.legend()
             plt.tight_layout()
@@ -245,9 +241,9 @@ if predict_btn:
 # Add to sidebar
 st.sidebar.markdown("---")
 st.sidebar.markdown("**Cross-Domain Results**")
-st.sidebar.markdown("- Bacteria (test set): 81.4%")
+st.sidebar.markdown("- Bacteria (random-split test set): 81.4%")
 st.sidebar.markdown("- Archaea (cross-domain): 53.5%")
-st.sidebar.markdown("- Interpretation: Model learned bacterial-specific signals")
+st.sidebar.markdown("- Near-chance result is consistent with, but not proof of, bacterial specificity")
 
 # Add a new section at the bottom of the app
 st.markdown("---")
@@ -257,7 +253,7 @@ col1, col2 = st.columns(2)
 
 with col1:
     st.subheader("In-Domain (Bacteria)")
-    st.metric("Accuracy", "81.4%")
+    st.metric("Accuracy (random split)", "81.4%")
     st.metric("AUC-ROC", "0.895")
     st.metric("Training organisms", "E. coli, B. subtilis")
     st.markdown("""
@@ -273,7 +269,7 @@ with col2:
     st.metric("AUC-ROC", "0.556", delta="-0.339", delta_color="inverse")
     st.metric("Test sequences", "7,494 (3,753 + 3,741)")
     st.markdown("""
-    Performance drops to near-chance because:
+    Near-chance performance is consistent with these differences (not proof of them):
     - Archaea use TATA box (TTTAAA)
     - BRE element replaces −35 box
     - Distinct transcription machinery (TBP/TFB vs σ)
@@ -284,7 +280,7 @@ fig, axes = plt.subplots(1, 2, figsize=(12, 4))
 
 axes[0].hist(viz_data['bacteria_promoter_probs'],    bins=30, alpha=0.6, color='#e74c3c', label='Promoter')
 axes[0].hist(viz_data['bacteria_nonpromoter_probs'], bins=30, alpha=0.6, color='#3498db', label='Non-Promoter')
-axes[0].set_title('Bacteria (In-Domain)\nClear separation')
+axes[0].set_title('Bacteria (In-Domain)')
 axes[0].set_xlabel('Predicted Promoter Probability')
 axes[0].set_ylabel('Count')
 axes[0].legend(loc='upper center')  # forces single legend
@@ -301,8 +297,9 @@ st.pyplot(fig)
 plt.close()
 
 st.info("""
-**Biological Interpretation:** The model's near-chance performance on archaeal sequences 
-confirms it learned *bacterial-specific* promoter signals rather than generic DNA patterns. 
-Archaeal transcription uses fundamentally different machinery (TBP/TFB proteins instead of 
-bacterial σ factors), explaining the lack of cross-domain generalization.
+**Interpretation (with caveats):** Near-chance performance on archaeal sequences is consistent with
+archaea using a different initiation machinery (TBP/TFB instead of bacterial σ factors), but it is
+not evidence of domain specificity on its own. The alignment of the archaeal windows to their TSS has
+not been verified (a 10 bp shift already drops *E. coli* recall to the shuffled-sequence level), and
+GC content, the top-ranked feature, may differ between training and archaeal genomes.
 """)
